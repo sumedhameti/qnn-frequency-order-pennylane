@@ -1,0 +1,10 @@
+# Environment and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+
+# Raw experiment arrays (~21 MB); regenerate with `python run_all.py` (~20 s).
+# results/summary.json and figures/ are committed.
+results/*.npz
