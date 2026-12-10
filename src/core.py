@@ -1,10 +1,11 @@
-"""Core model: re-uploading QNN as a dense statevector simulation (numpy + JAX, CPU)."""
+"""Core model: re-uploading QNN as a PennyLane circuit (default.qubit, JAX interface, CPU)."""
 import itertools
 from types import SimpleNamespace
 
 import numpy as np
 import jax
 import jax.numpy as jnp
+import pennylane as qml
 
 jax.config.update("jax_enable_x64", True)
 
@@ -80,25 +81,31 @@ def pauli_basis(n):
     return np.array(out[1:])  # drop identity -> (d^2 - 1, d, d)
 
 
-_expm = jax.vmap(jax.scipy.linalg.expm)
-
-
 def make_model(lam, L, N):
-    """Returns f_single(theta (L+1, d^2-1), V (L+1, d, d)) -> f on the grid (N,), and the grid."""
+    """Returns f_single(theta (L+1, d^2-1), V (L+1, d, d)) -> f on the grid (N,), and the grid.
+
+    The circuit is a PennyLane QNode: per block, SpecialUnitary (all d^2 - 1 Pauli strings, so
+    SpecialUnitary(-theta/2) = expm(-(i/2) sum_k theta_k P_k)) then the fixed QubitUnitary V_l; the
+    encoding S(x) = diag(exp(-i x lam_j)) is a DiagonalQubitUnitary broadcast over the N grid points.
+    """
     d = len(lam)
     n = int(np.log2(d))
-    P = jnp.array(pauli_basis(n))
+    wires = list(range(n))
     xs = 2 * jnp.pi * jnp.arange(N) / N
-    z = jnp.array([1.0 if j < d // 2 else -1.0 for j in range(d)])
     phases = jnp.exp(-1j * xs[:, None] * jnp.array(lam, dtype=jnp.float64)[None, :])  # (N, d)
+    dev = qml.device("default.qubit", wires=n)
+
+    @qml.qnode(dev, interface="jax", diff_method="backprop")
+    def circuit(theta, V):
+        for l in range(L + 1):
+            if l > 0:
+                qml.DiagonalQubitUnitary(phases, wires=wires)
+            qml.SpecialUnitary(-0.5 * theta[l], wires=wires)
+            qml.QubitUnitary(V[l], wires=wires)
+        return qml.expval(qml.PauliZ(0))
 
     def f_single(theta, V):
-        A = jnp.einsum("lk,kab->lab", theta, P)
-        W = jnp.einsum("lab,lbc->lac", V, _expm(-0.5j * A))
-        psi = jnp.broadcast_to(W[0][:, 0], (N, d))
-        for l in range(1, L + 1):
-            psi = (psi * phases) @ W[l].T
-        return jnp.sum(jnp.abs(psi) ** 2 * z, axis=1)
+        return jnp.broadcast_to(circuit(theta, V), (N,))   # (N,) also when L = 0
 
     return f_single, xs
 

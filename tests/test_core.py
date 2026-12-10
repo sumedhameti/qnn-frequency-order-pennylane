@@ -95,3 +95,31 @@ def test_fast_mode_share_two_level():
     weight, share = core.fast_mode_share(G, np.array([0]), factor=10)
     np.testing.assert_allclose(weight, [0.02], rtol=1e-12)
     np.testing.assert_allclose(share, [0.02 * 100 / (0.98 + 0.02 * 100)], rtol=1e-12)
+
+
+def _dense_reference(lam, L, N, theta, V):
+    """The original numpy statevector model: U(x) = W_L S(x) ... S(x) W_0 on |0...0>, <Z_1>."""
+    import scipy.linalg as sl
+    d = len(lam)
+    P = core.pauli_basis(int(np.log2(d)))
+    W = [V[l] @ sl.expm(-0.5j * np.einsum("k,kab->ab", theta[l], P)) for l in range(L + 1)]
+    xs = 2 * np.pi * np.arange(N) / N
+    z = np.where(np.arange(d) < d // 2, 1.0, -1.0)
+    out = []
+    for x in xs:
+        psi = W[0][:, 0]
+        for l in range(1, L + 1):
+            psi = W[l] @ (np.exp(-1j * x * lam) * psi)
+        out.append(np.sum(np.abs(psi) ** 2 * z))
+    return np.array(out)
+
+
+def test_pennylane_circuit_matches_dense_reference():
+    for lam, L in [(core.eig_pauli(1), 3), (core.eig_binary(2), 2), (core.eig_ternary(3), 1)]:
+        d, N = len(lam), 11
+        rng = np.random.default_rng(4)
+        theta = rng.normal(size=(L + 1, d * d - 1))
+        V = np.stack([core.haar(d, rng) for _ in range(L + 1)])
+        f_single, _ = core.make_model(lam, L, N)
+        np.testing.assert_allclose(np.asarray(f_single(jnp.array(theta), jnp.array(V))),
+                                   _dense_reference(lam, L, N, theta, V), atol=1e-12)

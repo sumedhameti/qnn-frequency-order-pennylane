@@ -1,6 +1,6 @@
 # QNN frequency-order MVP
 
-A small numerical experiment on a 3-qubit data re-uploading quantum neural network (QNN). It asks what sets the order in which gradient descent learns the Fourier components of a target: the redundancy of each frequency, low frequency first, or the target's amplitude.
+A small numerical experiment on a 3-qubit data re-uploading quantum neural network (QNN), built in [PennyLane](https://pennylane.ai). It asks what sets the order in which gradient descent learns the Fourier components of a target: the redundancy of each frequency, low frequency first, or the target's amplitude.
 
 The model output is a Fourier series, f(x) = Σ_ω c_ω(θ) e^{iωx}. The redundancy r₁(ω) is the number of pairs of encoding-generator eigenvalues that differ by ω. Three experiments separate the candidate answers, a fourth explains the remaining gap between theory and training, and a fifth repeats the training with more encoding layers:
 
@@ -16,10 +16,10 @@ The model output is a Fourier series, f(x) = Σ_ω c_ω(θ) e^{iωx}. The redund
 python -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/python run_all.py      # about 75 s on a laptop CPU (experiment 5 is ~55 s of it)
-.venv/bin/python -m pytest       # 9 fast tests, no training
+.venv/bin/python -m pytest       # unit tests plus a short smoke run of every benchmark task
 ```
 
-Python ≥ 3.10, CPU only. `run_all.py` regenerates `results/` and `figures/` from scratch and rewrites the acceptance table below.
+Python ≥ 3.10, CPU only. The circuit is a PennyLane QNode on `default.qubit` with the JAX interface, differentiated by backprop and batched over seeds with `jax.jit(jax.vmap(...))`. JAX is pinned to 0.10.2 because PennyLane 0.45 calls `jax.core.is_concrete` under `jit`, which JAX 0.11 removed. `run_all.py` regenerates `results/` and `figures/` from scratch and rewrites the acceptance table below.
 
 ## Figures
 
@@ -123,12 +123,12 @@ Expected values are from a prototype run with the reference core. The table is w
 | 19 | Exp 5: each run's frozen kernel (phase-averaged) vs measured half-life, mean |relative error| per config | 8.7%, 3.5%, 5.2% | 8.7%, 3.5%, 5.2% | pass |
 | 20 | Exp 5: slowest learned frequency (binary(2) L = 2 ω = 6; ternary(3) L = 2 ω = 25): share of local weight on fast modes / share of E[G_ωω] they carry | 2.2% / 49%; 2.0% / 47% | 2.2% / 49%; 2.0% / 47% | pass |
 
-20 of 20 checks pass. Last full run: 72 s.
+20 of 20 checks pass. Last full run: 75 s.
 <!-- ACCEPTANCE:END -->
 
 ## Conventions
 
-- Circuit U(x) = W_L S(x) … S(x) W_0 on |0…0⟩, with S(x) = diag(exp(−i x λ_j)) and W_l = V_l · expm(−(i/2) Σ_k θ_{l,k} P_k), where V_l is a fixed Haar-random unitary and P_k runs over all d² − 1 non-identity Pauli strings. θ = 0 at initialisation. Observable: Z on the first qubit.
+- Circuit U(x) = W_L S(x) … S(x) W_0 on |0…0⟩ (in PennyLane: `SpecialUnitary(−θ_l/2)` then `QubitUnitary(V_l)` for W_l, and `DiagonalQubitUnitary` broadcast over the grid for S(x)), with S(x) = diag(exp(−i x λ_j)) and W_l = V_l · expm(−(i/2) Σ_k θ_{l,k} P_k), where V_l is a fixed Haar-random unitary and P_k runs over all d² − 1 non-identity Pauli strings. θ = 0 at initialisation. Observable: Z on the first qubit.
 - Training uses the zero-output model f = (f_A − f_B)/√2 (shared V_l, separate parameters), loss ½·mean over the grid of (f − y)², full-batch gradient descent with η = 0.2 for T = 300 steps, seeds 0–99.
 - Grid x_j = 2πj/N with N = 2K + 3; c_ω is the FFT of f over the grid divided by N.
 - Projected residual ρ_ω(t) = Re(r_ω(t)·conj(r_ω(0)))/|r_ω(0)|², averaged over seeds; its half-life is the first step with mean ρ_ω < 0.5 (experiments 4 and 5 use the interpolated crossing time instead). Relative error is |r_ω(t)|/|r_ω(0)|, summarised by the median over seeds.
@@ -137,14 +137,28 @@ Expected values are from a prototype run with the reference core. The table is w
 
 ```
 run_all.py            runs experiments 1-5, writes results/ and figures/
-src/core.py           encodings, redundancy, theory predictions, model, training, kernels
+src/core.py           encodings, redundancy, theory predictions, PennyLane model, training, kernels
 src/experiments.py    the five experiments and the metrics
 src/figures.py        the six figures
-tests/test_core.py    unit tests
+src/benchmarks/       the 13 benchmark tasks from quantum-manifold-optimization (see below)
+tests/test_core.py    unit tests, including the PennyLane circuit against a dense numpy reference
+tests/test_tasks.py   smoke test: every benchmark task builds and trains for 3 Adam steps
 results/              one .npz per experiment, plus summary.json
 figures/              six PNGs
 IDEAS.md              parked ideas to revisit
 ```
+
+## Benchmark tasks from quantum-manifold-optimization
+
+`src/benchmarks/` carries the 13 variational tasks from Ayush Singhal's [quantum-manifold-optimization](https://github.com/Aysinghal/quantum-manifold-optimization) (MIT, see `LICENSE-quantum-manifold-optimization`): 1D/2D regression and multi-frequency fits, two-moons classification, and VQE on transverse-field Ising, Stokes, Heisenberg-ring, SK spin-glass and XXZ Hamiltonians. Circuits, sizes, datasets, step counts and shot settings match that repo; its optimizer and manifold code is not included, so `train` runs plain PennyLane GD or Adam.
+
+```python
+from src.benchmarks.tasks import TASKS, build_task, train
+task = build_task("fit_multifreq1d", seed=0)   # shots=None is analytic; vqe_sk_spinglass and vqe_xxz fix 1000
+result = train(task, "Adam")                    # result["losses"], result["params"]
+```
+
+The tasks are not yet connected to the frequency-order experiments above.
 
 ## Limitations
 

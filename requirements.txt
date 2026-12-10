@@ -1,7 +1,12 @@
 # Direct dependencies, pinned to the versions that produced the committed results.
 # Tested with Python 3.14.6. For the full environment, see requirements-lock.txt.
+pennylane==0.45.1
+pennylane_lightning==0.45.0   # lightning.qubit, used by the benchmark tasks
+# JAX 0.11+ removed jax.core.is_concrete, which PennyLane 0.45 calls under jax.jit.
+jax==0.10.2
+jaxlib==0.10.2
 numpy==2.5.4
-jax==0.12.0.1
-jaxlib==0.12.0.1
+scipy==1.18.1
 matplotlib==3.11.2
+scikit-learn==1.10.0           # make_moons for the classification tasks
 pytest==9.2.0
